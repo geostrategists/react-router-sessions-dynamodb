@@ -133,3 +133,13 @@ test("an expired session is stored under a new id on the next commit", async () 
   assert.notEqual(newId, id);
   assert.equal(ctx.items.get(id)?.userId, "u1");
 });
+
+test("reads a session that was just written, before eventually consistent reads see it", async () => {
+  const ctx = setup();
+  const { id, cookieHeader } = await createStoredSession(ctx);
+  ctx.lagging.add(id);
+
+  const session = await ctx.storage.getSession(cookieHeader);
+  assert.equal(session.id, id);
+  assert.deepEqual(session.data, { userId: "u1" });
+});

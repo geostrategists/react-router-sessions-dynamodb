@@ -8,19 +8,22 @@ export const TTL = "_ttl";
 
 type Command = {
   constructor: { name: string };
-  input: { Item?: Item; Key?: Item; ConditionExpression?: string };
+  input: { Item?: Item; Key?: Item; ConditionExpression?: string; ConsistentRead?: boolean };
 };
 
 export interface StubClient {
   client: DynamoDBDocumentClient;
   items: Map<string, Item>;
   calls: { command: string; id: unknown }[];
+  /** Ids whose latest write an eventually consistent read does not see yet. */
+  lagging: Set<string>;
 }
 
 /** In-memory stand-in for the document client, covering the commands the storage sends for single items. */
 export function createStubClient(): StubClient {
   const items = new Map<string, Item>();
   const calls: StubClient["calls"] = [];
+  const lagging = new Set<string>();
 
   const client = {
     async send({ constructor: { name }, input }: Command) {
@@ -40,7 +43,7 @@ export function createStubClient(): StubClient {
           return {};
         }
         case "GetCommand": {
-          const item = items.get(id);
+          const item = lagging.has(id) && !input.ConsistentRead ? undefined : items.get(id);
           return { Item: item ? { ...item } : undefined };
         }
         case "DeleteCommand":
@@ -52,5 +55,5 @@ export function createStubClient(): StubClient {
     },
   } as unknown as DynamoDBDocumentClient;
 
-  return { client, items, calls };
+  return { client, items, calls, lagging };
 }
