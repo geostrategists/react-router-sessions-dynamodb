@@ -8,7 +8,7 @@ import {
   QueryCommand,
 } from "@aws-sdk/lib-dynamodb";
 import type { BatchWriteCommandInput } from "@aws-sdk/lib-dynamodb";
-import { createSessionStorage } from "react-router";
+import { createSession, createSessionStorage } from "react-router";
 import type { FlashSessionData, SessionData, SessionIdStorageStrategy, SessionStorage } from "react-router";
 
 interface DynamoDBSessionStorageOptions<Indexes extends string = never> {
@@ -152,7 +152,7 @@ export function createDynamoDBSessionStorage<
     return deleted;
   };
 
-  const sessionStorage = createSessionStorage<Data, FlashData>({
+  const storage = createSessionStorage<Data, FlashData>({
     cookie,
     async createData(data, expires) {
       while (true) {
@@ -190,6 +190,9 @@ export function createDynamoDBSessionStorage<
       }
     },
     async readData(id) {
+      if (!isValidSessionId(id)) {
+        return null;
+      }
       const result = await getClient().send(
         new GetCommand({
           TableName: props.table,
@@ -199,14 +202,21 @@ export function createDynamoDBSessionStorage<
 
       const data = result.Item;
       if (data) {
+        // DynamoDB deletes expired items lazily, so reads can still return them
+        if (props.ttl && typeof data[props.ttl] === "number" && data[props.ttl] * 1000 <= Date.now()) {
+          return null;
+        }
         delete data[props.idx];
         if (props.ttl) {
           delete data[props.ttl];
         }
       }
-      return data as FlashSessionData<Data, FlashData>;
+      return (data ?? null) as FlashSessionData<Data, FlashData> | null;
     },
     async updateData(id, data, expires) {
+      if (!isValidSessionId(id)) {
+        return;
+      }
       const params: Record<string, unknown> = {
         [props.idx]: id,
         ...data,
@@ -220,6 +230,9 @@ export function createDynamoDBSessionStorage<
       );
     },
     async deleteData(id) {
+      if (!isValidSessionId(id)) {
+        return;
+      }
       await getClient().send(
         new DeleteCommand({
           TableName: props.table,
@@ -229,5 +242,21 @@ export function createDynamoDBSessionStorage<
     },
   });
 
-  return { ...sessionStorage, destroySessionsBy };
+  return {
+    ...storage,
+    async getSession(cookieHeader, options) {
+      const session = await storage.getSession(cookieHeader, options);
+      return isValidSessionId(session.id) ? session : createSession<Data, FlashData>();
+    },
+    async commitSession(session, options) {
+      // A rejected id must create a new record instead of persisting in the cookie.
+      return storage.commitSession(isValidSessionId(session.id) ? session : { ...session, id: "" }, options);
+    },
+    destroySessionsBy,
+  };
+}
+
+// Matches the ids generated in `createData`.
+function isValidSessionId(id: unknown): id is string {
+  return typeof id === "string" && /^[0-9a-f]{16}$/i.test(id);
 }

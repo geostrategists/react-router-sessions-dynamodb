@@ -41,6 +41,7 @@
     "format": "oxfmt . '!**/*.yml' '!**/*.yaml'",
     "format:check": "oxfmt --check . '!**/*.yml' '!**/*.yaml'",
     "typecheck": "tsc --noEmit",
+    "test": "node --test \"test/**/*.test.ts\"",
     "prepare": "lefthook install",
     "prepack": "pnpm build"
   },
