@@ -103,3 +103,8 @@ The third type parameter defines the indexed attributes: the keys of `indexes` a
 - Primary key: Must match the `idx` value
 - TTL attribute: Must match the `ttl` value
 - **Important**: TTL must be enabled on the table for automatic session expiration
+
+## Expired and malformed sessions
+
+- DynamoDB deletes expired items lazily. A session whose TTL has passed is treated as missing even while its item is still in the table.
+- Session ids that this storage did not generate (anything other than 16 hex characters) are never sent to DynamoDB. Such a cookie yields a new, empty session, and committing it creates a record under a new id.
