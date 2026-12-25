@@ -166,6 +166,8 @@ export function createDynamoDBSessionStorage<
       new GetCommand({
         TableName: props.table,
         Key: { [props.idx]: id },
+        // A read that misses a record written moments ago would replace that session with a new one.
+        ConsistentRead: true,
       }),
     );
 
