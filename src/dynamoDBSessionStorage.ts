@@ -199,12 +199,16 @@ export function createDynamoDBSessionStorage<
 
       const data = result.Item;
       if (data) {
+        // DynamoDB deletes expired items lazily, so reads can still return them
+        if (props.ttl && typeof data[props.ttl] === "number" && data[props.ttl] * 1000 <= Date.now()) {
+          return null;
+        }
         delete data[props.idx];
         if (props.ttl) {
           delete data[props.ttl];
         }
       }
-      return data as FlashSessionData<Data, FlashData>;
+      return (data ?? null) as FlashSessionData<Data, FlashData> | null;
     },
     async updateData(id, data, expires) {
       const params: Record<string, unknown> = {
