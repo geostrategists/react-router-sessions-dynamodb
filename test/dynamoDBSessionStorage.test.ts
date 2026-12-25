@@ -92,3 +92,44 @@ for (const invalidId of invalidIds) {
     assert.deepEqual(ctx.calls, []);
   });
 }
+
+test("a commit does not re-create a session that was deleted after it was read", async () => {
+  const ctx = setup();
+  const { id, cookieHeader } = await createStoredSession(ctx);
+
+  const session = await ctx.storage.getSession(cookieHeader);
+  ctx.items.delete(id); // e.g. destroySessionsBy from another request
+  session.set("userId", "u2");
+  await ctx.storage.commitSession(session);
+
+  assert.equal(ctx.items.size, 0);
+});
+
+test("a cookie whose record is gone yields a new session that is stored under a new id", async () => {
+  const ctx = setup();
+  const { id, cookieHeader } = await createStoredSession(ctx);
+  ctx.items.delete(id);
+
+  const session = await ctx.storage.getSession(cookieHeader);
+  assert.equal(session.id, "");
+
+  session.set("userId", "u2");
+  const newId = await ctx.idIn(await ctx.storage.commitSession(session));
+
+  assert.notEqual(newId, id);
+  assert.deepEqual([...ctx.items.keys()], [newId]);
+  assert.equal(ctx.items.get(newId)?.userId, "u2");
+});
+
+test("an expired session is stored under a new id on the next commit", async () => {
+  const ctx = setup();
+  const { id, cookieHeader } = await createStoredSession(ctx);
+  ctx.items.get(id)![TTL] = Math.round(Date.now() / 1000) - 1;
+
+  const session = await ctx.storage.getSession(cookieHeader);
+  session.set("userId", "u2");
+  const newId = await ctx.idIn(await ctx.storage.commitSession(session));
+
+  assert.notEqual(newId, id);
+  assert.equal(ctx.items.get(id)?.userId, "u1");
+});
