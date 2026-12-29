@@ -109,6 +109,32 @@ describe("against DynamoDB Local", { skip: endpoint ? false : "DYNAMODB_ENDPOINT
     }
   });
 
+  test("a commit does not re-create a session that destroySessionsBy deleted after it was read", async () => {
+    const { id, familyId, cookieHeader } = await createStoredSession();
+    const session = await storage.getSession(cookieHeader);
+
+    assert.equal(await storage.destroySessionsBy("familyId", familyId), 1);
+    session.set("userId", "u2");
+    await storage.commitSession(session);
+
+    assert.equal(await getItem(id), undefined);
+  });
+
+  test("a cookie whose record is gone yields a new session that is stored under a new id", async () => {
+    const { id, familyId, cookieHeader } = await createStoredSession();
+    await storage.destroySessionsBy("familyId", familyId);
+
+    const session = await storage.getSession(cookieHeader);
+    assert.equal(session.id, "");
+
+    session.set("userId", "u2");
+    const newId: string = await cookie.parse(await storage.commitSession(session));
+
+    assert.notEqual(newId, id);
+    assert.equal(await getItem(id), undefined);
+    assert.equal((await getItem(newId))?.userId, "u2");
+  });
+
   test("destroySessionsBy deletes every session of the indexed attribute and no other", async () => {
     const familyId = randomUUID();
     const sessions = await Promise.all(Array.from({ length: 30 }, () => createStoredSession(familyId)));
