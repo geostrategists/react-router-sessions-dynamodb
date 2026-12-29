@@ -8,7 +8,7 @@ import {
   QueryCommand,
 } from "@aws-sdk/lib-dynamodb";
 import type { BatchWriteCommandInput } from "@aws-sdk/lib-dynamodb";
-import { createSession, createSessionStorage } from "react-router";
+import { createCookie, createSession, createSessionStorage, isCookie } from "react-router";
 import type { FlashSessionData, SessionData, SessionIdStorageStrategy, SessionStorage } from "react-router";
 
 interface DynamoDBSessionStorageOptions<Indexes extends string = never> {
@@ -83,7 +83,13 @@ export function createDynamoDBSessionStorage<
   Data = SessionData,
   FlashData = Data,
   Indexes extends keyof Data & string = never,
->({ cookie, ...props }: DynamoDBSessionStorageOptions<Indexes>): DynamoDBSessionStorage<Data, FlashData, Indexes> {
+>({
+  cookie: cookieArg,
+  ...props
+}: DynamoDBSessionStorageOptions<Indexes>): DynamoDBSessionStorage<Data, FlashData, Indexes> {
+  // Same default as createSessionStorage; created here so that #getSession can parse the id itself.
+  const cookie = isCookie(cookieArg) ? cookieArg : createCookie(cookieArg?.name || "__session", cookieArg);
+
   let _client: DynamoDBDocumentClient | undefined;
   const getClient = (): DynamoDBDocumentClient => {
     if (!_client) {
@@ -152,6 +158,33 @@ export function createDynamoDBSessionStorage<
     return deleted;
   };
 
+  const readData = async (id: string): Promise<FlashSessionData<Data, FlashData> | null> => {
+    if (!isValidSessionId(id)) {
+      return null;
+    }
+    const result = await getClient().send(
+      new GetCommand({
+        TableName: props.table,
+        Key: { [props.idx]: id },
+        // A read that misses a record written moments ago would replace that session with a new one.
+        ConsistentRead: true,
+      }),
+    );
+
+    const data = result.Item;
+    if (data) {
+      // DynamoDB deletes expired items lazily, so reads can still return them
+      if (props.ttl && typeof data[props.ttl] === "number" && data[props.ttl] * 1000 <= Date.now()) {
+        return null;
+      }
+      delete data[props.idx];
+      if (props.ttl) {
+        delete data[props.ttl];
+      }
+    }
+    return (data ?? null) as FlashSessionData<Data, FlashData> | null;
+  };
+
   const storage = createSessionStorage<Data, FlashData>({
     cookie,
     async createData(data, expires) {
@@ -189,30 +222,7 @@ export function createDynamoDBSessionStorage<
         return id;
       }
     },
-    async readData(id) {
-      if (!isValidSessionId(id)) {
-        return null;
-      }
-      const result = await getClient().send(
-        new GetCommand({
-          TableName: props.table,
-          Key: { [props.idx]: id },
-        }),
-      );
-
-      const data = result.Item;
-      if (data) {
-        // DynamoDB deletes expired items lazily, so reads can still return them
-        if (props.ttl && typeof data[props.ttl] === "number" && data[props.ttl] * 1000 <= Date.now()) {
-          return null;
-        }
-        delete data[props.idx];
-        if (props.ttl) {
-          delete data[props.ttl];
-        }
-      }
-      return (data ?? null) as FlashSessionData<Data, FlashData> | null;
-    },
+    readData,
     async updateData(id, data, expires) {
       if (!isValidSessionId(id)) {
         return;
@@ -222,12 +232,21 @@ export function createDynamoDBSessionStorage<
         ...data,
       };
       setTTL(params, expires);
-      await getClient().send(
-        new PutCommand({
-          TableName: props.table,
-          Item: params,
-        }),
-      );
+      try {
+        await getClient().send(
+          new PutCommand({
+            TableName: props.table,
+            Item: params,
+            ConditionExpression: `attribute_exists(#idx)`,
+            ExpressionAttributeNames: { [`#idx`]: props.idx },
+          }),
+        );
+      } catch (e: unknown) {
+        // The session was deleted since it was read (#destroySessionsBy, TTL): the write must not bring it back.
+        if (!(e instanceof ConditionalCheckFailedException)) {
+          throw e;
+        }
+      }
     },
     async deleteData(id) {
       if (!isValidSessionId(id)) {
@@ -245,8 +264,12 @@ export function createDynamoDBSessionStorage<
   return {
     ...storage,
     async getSession(cookieHeader, options) {
-      const session = await storage.getSession(cookieHeader, options);
-      return isValidSessionId(session.id) ? session : createSession<Data, FlashData>();
+      const id: unknown = cookieHeader && (await cookie.parse(cookieHeader, options));
+      const data = isValidSessionId(id) ? await readData(id) : null;
+      // Without a record the id is dropped, so that the next commit creates one under a new id.
+      return data && isValidSessionId(id)
+        ? createSession<Data, FlashData>(data as Data, id)
+        : createSession<Data, FlashData>();
     },
     async commitSession(session, options) {
       // A rejected id must create a new record instead of persisting in the cookie.
