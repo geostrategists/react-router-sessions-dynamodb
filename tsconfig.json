@@ -1,5 +1,5 @@
 {
-  "include": ["src/**/*.ts", "tsdown.config.ts"],
+  "include": ["src/**/*.ts", "test/**/*.ts", "tsdown.config.ts"],
   "exclude": ["dist", "node_modules"],
   "compilerOptions": {
     "lib": ["DOM", "DOM.Iterable", "ES2022"],
@@ -10,6 +10,7 @@
     "resolveJsonModule": true,
     "strict": true,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "rootDir": ".",
 
     // Avoid naming conflicts between history and react-router-dom relying on
