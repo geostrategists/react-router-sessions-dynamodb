@@ -108,3 +108,12 @@ The third type parameter defines the indexed attributes: the keys of `indexes` a
 
 - DynamoDB deletes expired items lazily. A session whose TTL has passed is treated as missing even while its item is still in the table.
 - Session ids that this storage did not generate (anything other than 16 hex characters) are never sent to DynamoDB. Such a cookie yields a new, empty session, and committing it creates a record under a new id.
+
+## Development
+
+`pnpm test` runs the unit tests against an in-memory stub. The tests in `test/dynamoDBLocal.test.ts` need [DynamoDB Local](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/DynamoDBLocal.html) and are skipped unless `DYNAMODB_ENDPOINT` is set:
+
+```sh
+docker run --rm -p 8000:8000 amazon/dynamodb-local
+DYNAMODB_ENDPOINT=http://localhost:8000 pnpm test
+```
