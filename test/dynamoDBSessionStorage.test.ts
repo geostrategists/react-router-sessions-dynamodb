@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createCookie } from "react-router";
+import { createCookie, createSession } from "react-router";
 
 import { createDynamoDBSessionStorage } from "../src/dynamoDBSessionStorage.ts";
 import { createStubClient, IDX, TTL } from "./stubClient.ts";
@@ -50,3 +50,45 @@ test("does not return a session whose TTL has passed but which DynamoDB has not 
   const session = await ctx.storage.getSession(cookieHeader);
   assert.deepEqual(session.data, {});
 });
+
+const invalidIds: unknown[] = [
+  "0123456789abcdeg",
+  "0123456789abcde",
+  "0123456789abcdef0",
+  "../../etc/passwd",
+  1234567890123456,
+  ["0123456789abcdef"],
+  { id: "0123456789abcdef" },
+];
+
+for (const invalidId of invalidIds) {
+  const label = JSON.stringify(invalidId);
+
+  test(`returns a new session for unsupported session id ${label}`, async () => {
+    const ctx = setup();
+
+    const session = await ctx.storage.getSession(await ctx.cookieFor(invalidId));
+
+    assert.equal(session.id, "");
+    assert.deepEqual(ctx.calls, []);
+  });
+
+  test(`stores committed data under a new session id for unsupported session id ${label}`, async () => {
+    const ctx = setup();
+
+    const setCookie = await ctx.storage.commitSession(createSession<Data>({ userId: "u1" }, invalidId as string));
+    const newId = await ctx.idIn(setCookie);
+
+    assert.match(newId, /^[0-9a-f]{16}$/);
+    assert.deepEqual(ctx.calls, [{ command: "PutCommand", id: newId }]);
+    assert.equal((await ctx.storage.getSession(setCookie.split(";")[0])).get("userId"), "u1");
+  });
+
+  test(`does not delete data for unsupported session id ${label}`, async () => {
+    const ctx = setup();
+
+    await ctx.storage.destroySession(createSession<Data>(undefined, invalidId as string));
+
+    assert.deepEqual(ctx.calls, []);
+  });
+}
